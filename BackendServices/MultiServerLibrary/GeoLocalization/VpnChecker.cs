@@ -9,10 +9,12 @@ namespace MultiServerLibrary.GeoLocalization
     public class VpnChecker
     {
         private readonly string ipQualityScoreKey;
+        private readonly string vpnDetectionKey;
 
-        public VpnChecker(string ipqsApiKey)
+        public VpnChecker(string ipqsApiKey, string vpnDetectionApiKey = null)
         {
             ipQualityScoreKey = ipqsApiKey;
+            vpnDetectionKey = vpnDetectionApiKey;
         }
 
         public bool IsVpnOrProxy(string ip)
@@ -32,6 +34,21 @@ namespace MultiServerLibrary.GeoLocalization
                     {
                         CustomLogger.LoggerAccessor.LogError($"[VpnChecker] - ip-api flagged {ip} (hosting={hosting}, proxy={proxy})");
                         return true;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(vpnDetectionKey))
+                    {
+                        using JsonDocument vpndJson = JsonDocument.Parse(HTTPProcessor.RequestURLGET($"https://api.vpndetection.io/{ip}?apikey={vpnDetectionKey}") ?? fallbackHttpData);
+
+                        bool vpnd = IsFlagged(vpndJson, "is_vpn");
+                        bool torNode = IsFlagged(vpndJson, "is_tor");
+                        bool proxy3 = IsFlagged(vpndJson, "is_resproxy") || IsFlagged(vpndJson, "is_dcproxy") || IsFlagged(vpndJson, "is_pubproxy");
+
+                        if (vpnd || torNode || proxy3)
+                        {
+                            CustomLogger.LoggerAccessor.LogError($"[VpnChecker] - VPNDetection flagged {ip} (VPN={vpnd}, Proxy={proxy3}, Tor={torNode})");
+                            return true;
+                        }
                     }
 
                     using JsonDocument ipqsJson = JsonDocument.Parse(HTTPProcessor.RequestURLGET($"https://ipqualityscore.com/api/json/ip/{ipQualityScoreKey}/{ip}") ?? fallbackHttpData);
@@ -56,6 +73,12 @@ namespace MultiServerLibrary.GeoLocalization
             }
 
             return false;
+        }
+
+        // A field the answer leaves out (a capped free key's answer has no is_vpn) reads as not flagged.
+        private static bool IsFlagged(JsonDocument json, string field)
+        {
+            return json.RootElement.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.True;
         }
     }
 }
