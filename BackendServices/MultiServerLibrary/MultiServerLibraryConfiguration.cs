@@ -84,6 +84,7 @@ namespace MultiServerLibrary
                         {
                             enable = false,
                             ipqs_api_key = "PUT_IPQS_APIKEY_HERE (Register at: https://www.ipqualityscore.com/)",
+                            vpndetection_api_key = string.Empty,
                         },
                         BannedIPs
                     };
@@ -148,7 +149,8 @@ namespace MultiServerLibrary
                     if (config.TryGetProperty("vpnban", out JsonElement vpnbanElement))
                     {
                         if (vpnbanElement.GetProperty("enable").GetBoolean())
-                            VpnCheck = new VpnChecker(vpnbanElement.GetProperty("ipqs_api_key").GetString());
+                            VpnCheck = new VpnChecker(vpnbanElement.GetProperty("ipqs_api_key").GetString(),
+                                vpnbanElement.TryGetProperty("vpndetection_api_key", out JsonElement vpnDetectionKeyElement) ? vpnDetectionKeyElement.GetString() : null);
                         else
                             VpnCheck = null;
                     }
