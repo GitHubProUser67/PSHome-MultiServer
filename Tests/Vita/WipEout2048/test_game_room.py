@@ -8,54 +8,19 @@ CreateGame or GameInfo and JoinGame, the DME connect, and on leaving the DME dis
 
 import logging
 import time
-from typing import List
 
 from pshclient import medius, rt
 from pshclient.dme import CLIENT_INFO_LENGTH
-from pshclient.room import Player, wait_until
+from pshclient.observe import joined_indexes, left_indexes, lobby_player_count, notice_time
+from pshclient.room import wait_until
 
 log = logging.getLogger(__name__)
 
 NOTICE_DEADLINE = 5.0  # seconds for the server to tell the others about a player who left cleanly
 DROP_DEADLINE = 20.0  # seconds for the server to tell the others about a player whose sockets vanished
 TEARDOWN_DEADLINE = 10.0  # seconds for the server to close the DME connections of a game it ended
-LOBBY_COUNT_DEADLINE = 5.0  # seconds for a WorldReport to show in the lobby's player count
 PEER_DEADLINE = 10.0  # seconds for the players' ClientInfo exchange to give every player its peers
 HOST_INDEX = 0  # the first player to connect to a game's DME gets index 0
-
-
-def joined_indexes(player: Player) -> List[int]:
-    """DME indexes of the players the server announced to `player` as connected, in the order announced."""
-    return [notice.index for notice in player.dme.notices(rt.SERVER_CONNECT_NOTIFY)]
-
-
-def left_indexes(player: Player) -> List[int]:
-    """DME indexes of the players the server announced to `player` as disconnected, in the order announced."""
-    return [notice.index for notice in player.dme.notices(rt.SERVER_DISCONNECT_NOTIFY)]
-
-
-def notice_time(player: Player, index: int) -> float:
-    """When `player` received the disconnect notice naming DME `index`."""
-    for item, notice in zip(
-        (item for item in player.dme.received if item.frame_id == rt.SERVER_DISCONNECT_NOTIFY),
-        player.dme.notices(rt.SERVER_DISCONNECT_NOTIFY),
-    ):
-        if notice.index == index:
-            return item.time
-    raise AssertionError(f"{player.name} received no disconnect notice for DME index {index}")
-
-
-def lobby_player_count(room, reporter: Player, observer: Player, count: int) -> int:
-    """The player count the lobby shows for the room's game after the host-side `reporter` posts a WorldReport: the
-    server updates it only on a report (the game posts one every 28 s). Posts and asks every 0.25 s until it shows
-    `count`, at most LOBBY_COUNT_DEADLINE seconds; returns the last count seen."""
-    end = time.monotonic() + LOBBY_COUNT_DEADLINE
-    while True:
-        reporter.post_world_report(count)
-        players = observer.lobby.game_info(room.world_id).players
-        if players == count or time.monotonic() > end:
-            return players
-        time.sleep(0.25)  # the named, bounded poll for the server to process the report
 
 
 def test_four_players_are_in_one_game(room):
@@ -68,7 +33,7 @@ def test_four_players_are_in_one_game(room):
 def test_the_lobby_counts_four_players(room):
     """The game's list row and its GameInfo show four players once the host has reported (the count is updated by the
     host's WorldReport only)."""
-    assert lobby_player_count(room, room.host, room.guests[0], 4) == 4
+    assert lobby_player_count(room.world_id, room.host, room.guests[0], 4) == 4
     rows = [row for row in room.guests[0].lobby.list_games() if row.name == room.game.name]
     assert [(row.world_id, row.players) for row in rows] == [(room.world_id, 4)]
 
@@ -152,7 +117,7 @@ def test_a_guest_leaving_is_announced_to_the_other_three(room):
         notice = player.dme.notices(rt.SERVER_DISCONNECT_NOTIFY)[0]
         assert (notice.index, notice.scert_id, notice.ip) == (leaver.dme.index, leaver.dme.scert_id, "127.0.0.1")
         assert not player.dme.peer_closed
-    assert lobby_player_count(room, room.host, room.guests[0], 3) == 3
+    assert lobby_player_count(room.world_id, room.host, room.guests[0], 3) == 3
 
 
 def test_the_remaining_players_drop_a_guest_who_left_from_their_peers(room):
@@ -196,7 +161,7 @@ def test_a_vanished_guest_is_noticed(room):
 
     log.info("abrupt drop: noticed by all three after %.2f s", elapsed)
     assert max(notice_time(player, vanished.dme.index) for player in stayers) - dropped_at < DROP_DEADLINE
-    assert lobby_player_count(room, room.host, room.guests[0], 3) == 3
+    assert lobby_player_count(room.world_id, room.host, room.guests[0], 3) == 3
 
 
 def test_the_host_leaving_ends_the_game_for_the_others(room):

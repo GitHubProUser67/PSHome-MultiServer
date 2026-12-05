@@ -12,17 +12,17 @@ dependencies = []
 [project.optional-dependencies]
 test = ["pytest>=7", "ruff"]
 
+# Only the protocol client is installable. The title constants modules (wipeout2048_constants, wipeouthd_constants,
+# wipeout_crossplay_constants) are plain test data found through pytest's pythonpath below, so a title needs no entry here.
 [tool.setuptools]
 packages = ["pshclient"]
-py-modules = ["wipeout2048_constants"]
 
 [tool.setuptools.package-dir]
 pshclient = "shared/pshclient"
-"" = "Vita/WipEout2048"
 
 [tool.pytest.ini_options]
-testpaths = ["Vita"]
-pythonpath = ["shared", "Vita/WipEout2048"]
+testpaths = ["Vita", "PS3", "Crossplay"]
+pythonpath = ["shared", "Vita/WipEout2048", "PS3/WipEoutHD", "Crossplay/WipEout"]
 norecursedirs = ["_legacy", ".venv", "build"]
 # importlib: two titles may each have a test_login.py (sibling directories without __init__.py would clash otherwise)
 addopts = "--import-mode=importlib"

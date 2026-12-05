@@ -13,6 +13,8 @@ from typing import Iterator, List, Optional
 
 import pytest
 
+pytest_plugins = ["pshclient.fixtures"]  # the fixtures every title shares; a title defines `title` and `platform`
+
 log = logging.getLogger(__name__)
 
 HOST = "127.0.0.1"
