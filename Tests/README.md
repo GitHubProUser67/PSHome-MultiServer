@@ -6,10 +6,18 @@ Scripted clients and live tests for the server, in standard-library Python (3.8+
 
 - `shared/pshclient/`: the protocol client (RT frames, Medius messages, MUIS, account and lobby login, NP tickets).
   Title independent: every title value is a function or class parameter. Covers MUIS, login, the lobby (channels, game list,
-  create and join), the DME connection (TCP and auxiliary UDP) and `room.Player`, one client that does all of it.
-- `Vita/<Title>/`: per title, one `<title>_constants.py` (the values passed to `pshclient`, plus the title's account
-  rule), a `conftest.py` with the title's fixtures, and the tests (`test_*.py`). Today: `Vita/WipEout2048`.
-- `conftest.py`: the `horizon` fixture, shared by every title. It starts a server you built; it never builds one.
+  create and join), the DME connection (TCP and auxiliary UDP), `room.Player`, one client that does all of it,
+  `platform.Platform` (what differs between game clients as one value), `factory` (players and rooms of any platform) and
+  `observe` (what a test reads off a room).
+- `<Platform>/<Title>/`: per title, one `<title>_constants.py` (the values passed to `pshclient`, plus the title's account
+  rule and its `PLATFORM`), a `conftest.py` with `title` and `platform` (and what only that title needs), and the tests
+  (`test_*.py`). Today:
+  - `Vita/WipEout2048`: WipEout 2048 (PS Vita), 2048 players only.
+  - `PS3/WipEoutHD`: WipEout HD Fury 2.51 (PS3), HD players only.
+  - `Crossplay/WipEout`: WipEout 2048 with WipEout HD, the only WipEout cross-play pairing; it reads both titles' constants.
+- `conftest.py`: the `horizon` fixture, shared by every title. It starts a server you built; it never builds one. It also
+  loads `pshclient/fixtures.py`, the fixtures every title shares (`online_id`, `muis`, `universe`, `mas`, `mas_session`,
+  `logged_in`, `make_players`), which only need the title's `title` and `platform`.
 - `_legacy/`: the earlier stage clients, kept as a reference while the tests are rewritten; not collected, not linted.
 
 How to write a test: [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -61,18 +69,22 @@ Windows (PowerShell):
     pytest
 
 Keep the quotes around `".[test]"`: zsh treats an unquoted `[test]` as a glob and stops with "no matches found". A venv is
-needed on current Debian/Ubuntu, where pip refuses to install into the system Python. Run `pytest Vita/WipEout2048` for one
-title. Live tests need a server; how one is used or started is in the title README.
-Without installing, `PYTHONPATH=shared:Vita/WipEout2048` (Windows: `$env:PYTHONPATH="shared;Vita/WipEout2048"`) makes the
-shared package and the title module importable. Deselect the tests of a message the shipped game does not use with
+needed on current Debian/Ubuntu, where pip refuses to install into the system Python. Run `pytest Vita/WipEout2048` (or
+`PS3/WipEoutHD`, `Crossplay/WipEout`) for one title; a plain `pytest` runs all three (about 10 minutes). Live tests need a
+server; how one is used or started is in the title README. The install provides `pshclient`; the title constants modules are
+found through `pythonpath` in `pyproject.toml`.
+Without installing, `PYTHONPATH=shared:Vita/WipEout2048:PS3/WipEoutHD:Crossplay/WipEout` (Windows:
+`$env:PYTHONPATH="shared;Vita/WipEout2048;PS3/WipEoutHD;Crossplay/WipEout"`) makes the shared package and the title modules
+importable. Deselect the tests of a message the shipped game does not use with
 `-m "not legacy_path"`.
 
 ## Add a title
 
-Create `Vita/<Title>/` with one `<title>_constants.py` (the title's values and account rule; the title stays in the file
-name because `Vita/<Title>` is added to `pythonpath` in `pyproject.toml`, which makes its modules top-level names, and a
-generic name would collide with another title's), a `conftest.py`, and the tests beside them. For `pip install -e`, add the
-module to `[tool.setuptools]` `py-modules`; since all titles share one root mapping there, a second title needs its own
-`package-dir` handling (or drop the installable form). Test basenames may repeat across titles (`test_login.py` in two
+Create `<Platform>/<Title>/` with one `<title>_constants.py` (the title's values, account rule and a `PLATFORM`; the title
+stays in the file name because the directory is added to `pythonpath` in `pyproject.toml`, which makes its modules top-level
+names, and a generic name would collide with another title's), a `conftest.py` defining the `title` and `platform` fixtures,
+and the tests beside them. Add the directory to `testpaths` and `pythonpath`. Nothing changes in the install: only
+`pshclient` is installable, the constants modules are test data. A pairing of two titles goes in `Crossplay/<Name>/` and
+reads both titles' constants. Test basenames may repeat across titles (`test_login.py` in two
 titles): pytest runs with `--import-mode=importlib`, and without it the second one fails to collect with "import file
-mismatch". Fixture names a title defines (`title`, `online_id`, ...) only live in its own directory.
+mismatch". Fixture names a title defines (`title`, `platform`, `room`, ...) only live in its own directory.

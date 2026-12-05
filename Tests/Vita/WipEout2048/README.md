@@ -11,10 +11,12 @@ models in `AuxiliaryServices/HorizonService`.
   Medius version, world id, the ticket version the account server accepts) and `account_credentials` (the
   `<id>+Vita` / `<id>` rule). The title is in the module name on purpose: this directory is on pytest's `pythonpath`, so
   its modules are top-level names and a generic `constants.py` would collide with another title's.
-- `conftest.py`: the title's fixtures: `title`, `online_id` (a new id per test), `ticket`, `muis`, `universe`, `mas`,
-  `mas_session`, `logged_in`, `make_player` (a factory of independent players, each logged in like the game does and
-  ready to list games; every socket is closed when the test ends) and `room` (four players in one game). The server
-  fixture `horizon` is in `Tests/conftest.py`.
+- `conftest.py`: the title's fixtures: `title`, `platform` (`wipeout2048_constants.PLATFORM`: the account rule, lobby
+  steps, game, DME values and ClientInfo shape as one `pshclient.platform.Platform`), `ticket` and `room` (four players
+  in one game). The fixtures every title shares (`online_id`, `muis`, `universe`, `mas`, `mas_session`, `logged_in`,
+  `make_players`: a factory of independent players, each logged in like the game does and ready to list games, every
+  socket closed when the test ends) are in `pshclient/fixtures.py`, loaded as a plugin by `Tests/conftest.py`, which
+  also holds the server fixture `horizon`.
 - Test files (`test_*.py`) may share a basename with another title's (`test_login.py`): pytest runs in
   `--import-mode=importlib` (`pyproject.toml`), which does not need unique basenames.
 - `test_muis.py`: the MUIS handshake and universe entry. `test_login.py`: session, account login, lobby server, tickets. The two ticket-login tests carry the
@@ -22,6 +24,9 @@ models in `AuxiliaryServices/HorizonService`.
   password); deselect them with `-m "not legacy_path"`.
 
 - `test_game_room.py`: four players in one game (see below).
+
+Cross-play with WipEout HD Fury 2.51 (PS3) is tested in `Crossplay/WipEout`, not here: this directory is WipEout 2048
+only.
 
 ## The game room tests
 

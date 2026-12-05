@@ -48,6 +48,9 @@ WORLD_REPORT = MessageType(4, 0x30, "WorldReport")
 PLAYER_REPORT = MessageType(1, 0x01, "PlayerReport")
 END_GAME_REPORT = MessageType(1, 0x02, "EndGameReport")
 UPDATE_USER_STATE = MessageType(1, 0x49, "UpdateUserState")
+BUDDY_SET_LIST = MessageType(4, 0x54, "BuddySetList")
+IGNORE_SET_LIST = MessageType(4, 0x56, "IgnoreSetList")
+JOIN_LEAST_POPULATED_CHANNEL = MessageType(4, 0x71, "JoinLeastPopulatedChannel")
 
 # Replies (server to client)
 UNIVERSE_SVO_URL = MessageType(4, 0x1E, "UniverseSvoUrl")
@@ -71,6 +74,9 @@ GAME_LIST_RESPONSE = MessageType(4, 0x38, "GameListResponse")
 GAME_INFO_RESPONSE = MessageType(4, 0x36, "GameInfoResponse")
 CREATE_GAME_RESPONSE = MessageType(1, 0x1E, "CreateGameResponse")
 JOIN_GAME_RESPONSE = MessageType(1, 0x24, "JoinGameResponse")
+BUDDY_SET_LIST_RESPONSE = MessageType(4, 0x55, "BuddySetListResponse")
+IGNORE_SET_LIST_RESPONSE = MessageType(4, 0x57, "IgnoreSetListResponse")
+JOIN_LEAST_POPULATED_CHANNEL_RESPONSE = MessageType(4, 0x72, "JoinLeastPopulatedChannelResponse")
 
 FRAGMENT = MessageType(0, 2, "Fragment")
 
@@ -80,6 +86,7 @@ class Status:
 
     SUCCESS = 0
     NO_RESULT = 1
+    ALREADY_IN_LEAST_POPULATED_CHANNEL = 9  # JoinLeastPopulatedChannel when the client already is in a channel
     GAME_NOT_FOUND = -977  # GameInfo for a game the server no longer has
     TRANSACTION_TIMED_OUT = -931  # CreateGame before the DME has registered with the lobby server
     ACCOUNT_NOT_FOUND = -998
@@ -234,6 +241,14 @@ class StatusReply:
 def decode_status_reply(body: bytes, message: str) -> StatusReply:
     """Layout: message id [0x00], 3 pad, i32 status [0x18]."""
     return StatusReply(status_of(body, message), len(body))
+
+
+def decode_unpadded_status_reply(body: bytes, message: str) -> StatusReply:
+    """Layout: message id [0x00], i32 status [0x15] (no padding after the id, unlike the other replies; observed:
+    25-byte body for the buddy and ignore list replies)."""
+    if len(body) < MESSAGE_ID_LENGTH + 4:
+        raise DecodeError(f"{message}: body is {len(body)} bytes, the status at 0x15 needs {MESSAGE_ID_LENGTH + 4}")
+    return StatusReply(struct.unpack_from("<i", body, MESSAGE_ID_LENGTH)[0], len(body))
 
 
 @dataclass

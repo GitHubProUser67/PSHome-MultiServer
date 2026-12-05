@@ -2,10 +2,13 @@
 (MLS), where the client announces itself."""
 
 import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import wipeout2048_constants as title_constants
 from pshclient import medius
+from pshclient.login import log_in
 from pshclient.ticket import HOUR_MS, build_ticket
 
 account_credentials = title_constants.account_credentials
@@ -65,32 +68,32 @@ def test_login_of_an_unknown_account_creates_it(mas_session, online_id):
     assert reply.account_id > 0
 
 
-def test_lobby_server_handshake_completes(logged_in):
-    assert logged_in.mls.handshake.complete.value == CONNECT_COMPLETE_VALUE
+def test_lobby_server_handshake_completes(shared_logged_in):
+    assert shared_logged_in.mls.handshake.complete.value == CONNECT_COMPLETE_VALUE
 
 
-def test_player_info_succeeds(logged_in):
-    assert logged_in.mls.get_player_info(logged_in.account.account_id).status == medius.Status.SUCCESS
+def test_player_info_succeeds(shared_logged_in):
+    assert shared_logged_in.mls.get_player_info(shared_logged_in.account.account_id).status == medius.Status.SUCCESS
 
 
-def test_account_stats_update_succeeds(logged_in):
-    assert logged_in.mls.update_account_stats().status == medius.Status.SUCCESS
+def test_account_stats_update_succeeds(shared_logged_in):
+    assert shared_logged_in.mls.update_account_stats().status == medius.Status.SUCCESS
 
 
-def test_np_id_post_succeeds(logged_in):
-    assert logged_in.mls.post_np_id(logged_in.online_id).status == medius.Status.SUCCESS
+def test_np_id_post_succeeds(shared_logged_in):
+    assert shared_logged_in.mls.post_np_id(shared_logged_in.online_id).status == medius.Status.SUCCESS
 
 
-def test_server_time_is_the_current_time(logged_in):
-    reply = logged_in.mls.get_server_time()
+def test_server_time_is_the_current_time(shared_logged_in):
+    reply = shared_logged_in.mls.get_server_time()
 
     assert reply.status == medius.Status.SUCCESS
     assert abs(reply.gmt_seconds - time.time()) < SERVER_TIME_TOLERANCE_SECONDS
 
 
-def test_get_locations_is_answered(logged_in):
+def test_get_locations_is_answered(shared_logged_in):
     """A fresh server lists no locations: the reply is a status-only 'no result' (observed: status 1, 100-byte body)."""
-    assert logged_in.mls.get_locations().status == medius.Status.NO_RESULT
+    assert shared_logged_in.mls.get_locations().status == medius.Status.NO_RESULT
 
 
 def test_session_end_succeeds(logged_in):
@@ -122,3 +125,29 @@ def test_expired_ticket_is_refused(mas_session, online_id):
     reply = mas_session.ticket_login(expired)
 
     assert reply.status == medius.Status.DB_ERROR
+
+
+CONCURRENT_LOGINS = 4
+
+
+@pytest.mark.xfail(
+    strict=False,
+    reason="open server issue: four first logins of new accounts started at the same moment time out in about 2 of 5 "
+    "runs (the account server never answers one AccountLogin: its log shows 3 of 4 'LOGGING IN', then 'Destroying "
+    "Client'), so the room fixtures log in one player after another",
+)
+def test_four_new_accounts_can_log_in_at_the_same_moment(horizon, title, platform):
+    """Four players starting the game together each get a login that succeeds."""
+    online_ids = [platform.id_prefix + uuid.uuid4().hex[:8] for _ in range(CONCURRENT_LOGINS)]
+
+    with ThreadPoolExecutor(max_workers=CONCURRENT_LOGINS) as pool:
+        futures = [
+            pool.submit(log_in, horizon.host, horizon.muis_port, title, online_id, platform.credentials)
+            for online_id in online_ids
+        ]
+        results = [future.exception() for future in futures]
+        for future in futures:
+            if future.exception() is None:
+                future.result().close()
+
+    assert results == [None] * CONCURRENT_LOGINS

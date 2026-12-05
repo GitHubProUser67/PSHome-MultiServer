@@ -57,6 +57,18 @@ def encode_channel_list(label: str, page_id: int, page_size: int) -> bytes:
     return message_id_field(label) + b"\0" + struct.pack("<HH", page_id, page_size)
 
 
+def encode_join_least_populated_channel(label: str, session_key: str) -> bytes:
+    """JoinLeastPopulatedChannel (0x2A bytes): message id, session key [0x15], 2 pad, u8 always leave the current lobby
+    server [0x28] = 0 (the layout is the server model's)."""
+    return message_id_field(label) + fixed(session_key, SESSION_KEY_LENGTH) + bytes(2) + b"\0"
+
+
+def encode_empty_name_list(label: str, session_key: str) -> bytes:
+    """BuddySetList and IgnoreSetList with no entries (0x2A bytes): message id, session key [0x15], i32 entry count
+    [0x26] = 0. There is no padding after the key in these two messages (the server model reads none)."""
+    return message_id_field(label) + fixed(session_key, SESSION_KEY_LENGTH) + struct.pack("<i", 0)
+
+
 def encode_join_channel(label: str, session_key: str, world_id: int, password: str = "") -> bytes:
     """JoinChannel (0x4C bytes): message id, session key [0x15], 2 pad, i32 world id [0x28], char password[32]
     [0x2C]."""
@@ -326,6 +338,34 @@ class LobbyClient:
             medius.JOIN_CHANNEL_RESPONSE,
         )
         return medius.decode_status_reply(body, medius.JOIN_CHANNEL_RESPONSE.name)
+
+    def join_least_populated_channel(self) -> medius.StatusReply:
+        """What WipEout HD does instead of listing the channels: the server answers success, or 'already in the least
+        populated channel' (9) when the client was put in one by the login."""
+        body = self.connection.request(
+            medius.JOIN_LEAST_POPULATED_CHANNEL,
+            encode_join_least_populated_channel("leastpopulated", self.session_key),
+            medius.JOIN_LEAST_POPULATED_CHANNEL_RESPONSE,
+        )
+        return medius.decode_status_reply(body, medius.JOIN_LEAST_POPULATED_CHANNEL_RESPONSE.name)
+
+    def set_buddy_list(self, answer_as_the_server_does: bool = True) -> medius.StatusReply:
+        """An empty buddy list. Horizon answers a BuddySetList with an IgnoreSetListResponse (it has the two handlers
+        swapped, observed on a real HD session); `answer_as_the_server_does=False` waits for the BuddySetListResponse
+        the SDK names, which never comes."""
+        reply = medius.IGNORE_SET_LIST_RESPONSE if answer_as_the_server_does else medius.BUDDY_SET_LIST_RESPONSE
+        body = self.connection.request(
+            medius.BUDDY_SET_LIST, encode_empty_name_list("buddies", self.session_key), reply
+        )
+        return medius.decode_unpadded_status_reply(body, reply.name)
+
+    def set_ignore_list(self, answer_as_the_server_does: bool = True) -> medius.StatusReply:
+        """An empty ignore list; Horizon answers it with a BuddySetListResponse (see `set_buddy_list`)."""
+        reply = medius.BUDDY_SET_LIST_RESPONSE if answer_as_the_server_does else medius.IGNORE_SET_LIST_RESPONSE
+        body = self.connection.request(
+            medius.IGNORE_SET_LIST, encode_empty_name_list("ignored", self.session_key), reply
+        )
+        return medius.decode_unpadded_status_reply(body, reply.name)
 
     def set_lobby_world_filter(self) -> medius.StatusReply:
         body = self.connection.request(
