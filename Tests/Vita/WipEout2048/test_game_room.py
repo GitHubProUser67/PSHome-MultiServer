@@ -23,28 +23,32 @@ PEER_DEADLINE = 10.0  # seconds for the players' ClientInfo exchange to give eve
 HOST_INDEX = 0  # the first player to connect to a game's DME gets index 0
 
 
-def test_four_players_are_in_one_game(room):
+def test_four_players_are_in_one_game(shared_room):
     """Every player joined the same lobby game and holds a different DME index (0 for the host, then in join order)."""
-    assert {player.world_id for player in room.players} == {room.world_id}
-    assert {player.joined.connection.world_id for player in room.players} == {room.world_id}
-    assert [player.dme.index for player in room.players] == [0, 1, 2, 3]
+    assert {player.world_id for player in shared_room.players} == {shared_room.world_id}
+    assert {player.joined.connection.world_id for player in shared_room.players} == {shared_room.world_id}
+    assert [player.dme.index for player in shared_room.players] == [0, 1, 2, 3]
 
 
-def test_the_lobby_counts_four_players(room):
+def test_the_lobby_counts_four_players(shared_room):
     """The game's list row and its GameInfo show four players once the host has reported (the count is updated by the
     host's WorldReport only)."""
-    assert lobby_player_count(room.world_id, room.host, room.guests[0], 4) == 4
-    rows = [row for row in room.guests[0].lobby.list_games() if row.name == room.game.name]
-    assert [(row.world_id, row.players) for row in rows] == [(room.world_id, 4)]
+    assert lobby_player_count(shared_room.world_id, shared_room.host, shared_room.guests[0], 4) == 4
+    rows = [row for row in shared_room.guests[0].lobby.list_games() if row.name == shared_room.game.name]
+    assert [(row.world_id, row.players) for row in rows] == [(shared_room.world_id, 4)]
 
 
-def test_server_announces_a_joiner_to_the_players_already_in_the_game(room):
+def test_server_announces_a_joiner_to_the_players_already_in_the_game(shared_room):
     """A player that is already in the game gets SERVER_CONNECT_NOTIFY for each later player, in join order, and a
     joiner gets none for the players that were there before it: three notices for the host, then two, one and none.
     (That is how the server works; the players learn each other through their own messages, see the next test.)"""
-    host, first, second, third = room.players
-    wait_until(room.players, lambda: len(joined_indexes(first)) == 2, NOTICE_DEADLINE, "notices at the first guest")
-    wait_until(room.players, lambda: len(joined_indexes(second)) == 1, NOTICE_DEADLINE, "notices at the second guest")
+    host, first, second, third = shared_room.players
+    wait_until(
+        shared_room.players, lambda: len(joined_indexes(first)) == 2, NOTICE_DEADLINE, "notices at the first guest"
+    )
+    wait_until(
+        shared_room.players, lambda: len(joined_indexes(second)) == 1, NOTICE_DEADLINE, "notices at the second guest"
+    )
 
     assert joined_indexes(host) == [1, 2, 3]
     assert joined_indexes(first) == [2, 3]
@@ -52,42 +56,42 @@ def test_server_announces_a_joiner_to_the_players_already_in_the_game(room):
     assert joined_indexes(third) == []
 
 
-def test_every_player_learns_all_peers(room):
+def test_every_player_learns_all_peers(shared_room):
     """Each player starts from what the server announced and the ClientInfo messages the others send (every player that
     is told about a joiner sends it its ClientInfo, and a player answers the first ClientInfo of a new peer). After
     the exchange each player's peer set is exactly the other three DME indexes. The last joiner, announced nobody,
     learned all three from the sender index of the application messages it received."""
-    everyone = {player.dme.index for player in room.players}
+    everyone = {player.dme.index for player in shared_room.players}
     wait_until(
-        room.players,
-        lambda: all(set(player.dme.peers) == everyone - {player.dme.index} for player in room.players),
+        shared_room.players,
+        lambda: all(set(player.dme.peers) == everyone - {player.dme.index} for player in shared_room.players),
         PEER_DEADLINE,
         "every player knowing the other three",
     )
 
-    for player in room.players:
+    for player in shared_room.players:
         assert set(player.dme.peers) == everyone - {player.dme.index}
-    last = room.players[-1]
+    last = shared_room.players[-1]
     assert joined_indexes(last) == []
     assert {message.sender for message in last.dme.app_messages()} == everyone - {last.dme.index}
     assert {last.dme.peers[index] for index in last.dme.peers} == {"message"}
 
 
-def test_every_player_receives_the_clientinfo_of_the_others(room):
+def test_every_player_receives_the_clientinfo_of_the_others(shared_room):
     """After the exchange each player has received a ClientInfo-sized message from each of the other three players,
     naming the sender."""
-    indexes = {player.dme.index: player for player in room.players}
+    indexes = {player.dme.index: player for player in shared_room.players}
     wait_until(
-        room.players,
+        shared_room.players,
         lambda: all(
             {m.sender for m in player.dme.app_messages() if len(m.payload) == CLIENT_INFO_LENGTH}
             == set(indexes) - {player.dme.index}
-            for player in room.players
+            for player in shared_room.players
         ),
         PEER_DEADLINE,
         "every player receiving a ClientInfo from the other three",
     )
-    for player in room.players:
+    for player in shared_room.players:
         for message in player.dme.app_messages():
             if len(message.payload) == CLIENT_INFO_LENGTH:
                 assert message.payload.rstrip(b"\x00") == indexes[message.sender].dme.name.encode()[:16]

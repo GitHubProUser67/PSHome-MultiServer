@@ -6,7 +6,8 @@ from typing import Callable, Iterator, List
 
 import pytest
 
-from .factory import PlayerFactory
+from . import rt
+from .factory import PlayerFactory, SharedRooms
 from .login import LoggedIn, MasClient, TitleParameters, connect_mas, log_in, start_session
 from .muis import MuisClient, UniverseInfo
 from .platform import Platform
@@ -71,3 +72,32 @@ def make_players(horizon, title: TitleParameters, platform: Platform) -> Iterato
 
     yield make
     factory.close()
+
+
+@pytest.fixture(scope="module")
+def shared_rooms(horizon, title: TitleParameters) -> Iterator[SharedRooms]:
+    """The rooms the tests of one module share (see `SharedRooms`); every socket is closed when the module ends."""
+    factory = PlayerFactory(horizon.host, horizon.muis_port, title)
+    yield SharedRooms(factory, title.version)
+    factory.close()
+
+
+@pytest.fixture(scope="module")
+def _module_login(horizon, title: TitleParameters, platform: Platform) -> Iterator[LoggedIn]:
+    client = log_in(
+        horizon.host, horizon.muis_port, title, platform.id_prefix + uuid.uuid4().hex[:8], platform.credentials
+    )
+    yield client
+    client.close()
+
+
+@pytest.fixture
+def shared_logged_in(_module_login: LoggedIn) -> LoggedIn:
+    """A logged-in client the module's tests share, for tests that only ask the lobby server something and change
+    nothing a later test reads (a test that ends the session or needs its own account takes `logged_in`). Answers the
+    echoes that arrived while other tests ran, as the game does."""
+    connection = _module_login.mls.connection
+    for frame in connection.read_frames(0):
+        if frame.id == rt.SERVER_ECHO:
+            connection.send(rt.CLIENT_ECHO, frame.payload)
+    return _module_login

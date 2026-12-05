@@ -7,7 +7,7 @@ from typing import Callable, List
 import pytest
 import wipeout2048_constants
 import wipeouthd_constants
-from pshclient.factory import Room, assemble_room
+from pshclient.factory import Room, SharedRooms, assemble_room
 from pshclient.login import TitleParameters
 from pshclient.platform import Platform
 from pshclient.room import Player
@@ -39,3 +39,11 @@ def make_room(make_players, title: TitleParameters) -> RoomFactory:
         return assemble_room(players, title.version)
 
     return make
+
+
+@pytest.fixture
+def shared_room(shared_rooms: SharedRooms) -> RoomFactory:
+    """`shared_room(host_platform, guest_platform, ...)`: the module's one game of those platforms (built on first use),
+    for tests that only observe it; they read what arrives after `message_mark` so they do not depend on one another.
+    A test that changes the game takes `make_room`."""
+    return shared_rooms.get

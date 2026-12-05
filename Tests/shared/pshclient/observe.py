@@ -31,9 +31,15 @@ def notice_time(player: Player, index: int) -> float:
     raise AssertionError(f"{player.name} received no disconnect notice for DME index {index}")
 
 
-def received_payloads(player: Player) -> List[bytes]:
-    """The payloads of the application messages relayed to `player` so far."""
-    return [message.payload for message in player.dme.app_messages()]
+def received_payloads(player: Player, since: int = 0) -> List[bytes]:
+    """The payloads of the application messages relayed to `player`, leaving out the first `since` of them (a count
+    taken earlier with `message_mark`, so a test sharing a room reads only what arrived after its own start)."""
+    return [message.payload for message in player.dme.app_messages()][since:]
+
+
+def message_mark(player: Player) -> int:
+    """How many application messages `player` has received so far; pass it as `since` to read what comes after."""
+    return len(player.dme.app_messages())
 
 
 def lobby_player_count(world_id: int, reporter: Player, observer: Player, count: int) -> int:

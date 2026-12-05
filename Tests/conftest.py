@@ -12,6 +12,8 @@ from shutil import which
 from typing import Iterator, List, Optional
 
 import pytest
+from pshclient.connection import Connection
+from pshclient.errors import ClientError
 
 pytest_plugins = ["pshclient.fixtures"]  # the fixtures every title shares; a title defines `title` and `platform`
 
@@ -26,6 +28,8 @@ DME_PORT = 10077  # DME server (opened by Horizon; no test talks to it yet)
 MLS_PORT = 10078  # lobby server
 HORIZON_PORTS = (MUIS_PORT, MAS_PORT, DME_PORT, MLS_PORT)
 START_TIMEOUT = 60.0
+HELLO_ATTEMPT_TIMEOUT = 3.0  # seconds one readiness handshake waits for each server message
+READINESS_HANDSHAKE = (23360, 113, 1)  # application id, Medius version and world id of WipEout 2048 (any title works)
 READY_MARKER = "[DmeClass] - Initalized all servers."  # the last line of Horizon's start-up log
 
 REPOSITORY = Path(__file__).resolve().parent.parent
@@ -122,9 +126,26 @@ def _wait_until_ready(process: subprocess.Popen, server_log: Path) -> None:
         if process.poll() is not None:
             pytest.exit(f"Horizon exited with code {process.returncode} during start; log: {server_log}", returncode=3)
         if READY_MARKER in server_log.read_text(errors="replace") and not _ports_where(False):
+            _wait_for_muis_hello(deadline)
             return
         time.sleep(0.25)
     pytest.exit(f"Horizon was not ready within {START_TIMEOUT:.0f} s; log: {server_log}", returncode=3)
+
+
+def _wait_for_muis_hello(deadline: float) -> None:
+    """The marker and the open ports do not mean the server answers yet: the first connection after a fresh start
+    has been left without SERVER_HELLO for more than 5 s. Poll one real MUIS handshake (each attempt waits at most
+    HELLO_ATTEMPT_TIMEOUT) until it completes, so the first test never meets that window. Gives up at `deadline`."""
+    while True:
+        try:
+            with Connection(HOST, MUIS_PORT, name="muis", timeout=HELLO_ATTEMPT_TIMEOUT) as connection:
+                connection.handshake(*READINESS_HANDSHAKE)
+                connection.disconnect()
+            return
+        except (OSError, ClientError):
+            if time.monotonic() > deadline:
+                pytest.exit("Horizon's MUIS did not complete a handshake after start-up", returncode=3)
+            time.sleep(0.25)  # the named, bounded poll for the server to start answering
 
 
 def _stop(process: subprocess.Popen) -> None:

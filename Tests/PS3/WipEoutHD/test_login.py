@@ -41,12 +41,12 @@ def test_login_of_an_unknown_ps3_account_creates_it(mas_session, online_id):
     assert reply.connection.addresses[0].port == 10078  # the lobby server
 
 
-def test_login_reaches_the_lobby_server(logged_in):
-    assert logged_in.mls.handshake.complete.value == 1
+def test_login_reaches_the_lobby_server(shared_logged_in):
+    assert shared_logged_in.mls.handshake.complete.value == 1
 
 
-def test_player_info_succeeds(logged_in):
-    assert logged_in.mls.get_player_info(logged_in.account.account_id).status == medius.Status.SUCCESS
+def test_player_info_succeeds(shared_logged_in):
+    assert shared_logged_in.mls.get_player_info(shared_logged_in.account.account_id).status == medius.Status.SUCCESS
 
 
 def test_hd_lobby_steps_succeed(make_players):

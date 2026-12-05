@@ -7,13 +7,13 @@ the game does it. Both take every title value from a `Platform`, so one test can
 import logging
 import uuid
 from dataclasses import dataclass
-from typing import List
+from typing import Dict, List, Tuple
 
 from . import rt
 from .lobby import GameParameters, LobbyClient
 from .login import TitleParameters, log_in
 from .platform import Platform
-from .room import Player, wait_until
+from .room import Player, service, wait_until
 
 log = logging.getLogger(__name__)
 
@@ -108,3 +108,25 @@ def assemble_room(players: List[Player], version: int) -> Room:
         "the host being notified of every guest",
     )
     return Room(world_id, game, players)
+
+
+class SharedRooms:
+    """Rooms that several tests of one module observe, built on first use and closed when the module ends.
+
+    A room is shared only by tests that read it (who was told about whom, what the lobby counts, what a message they
+    send themselves causes) and leave it as it was; a test that leaves, drops or ends the game takes a fresh room.
+    `get` services every player first, so the echoes and pings that arrived while other tests ran are answered and the
+    server does not take the players for vanished ones."""
+
+    def __init__(self, factory: PlayerFactory, version: int):
+        self.factory, self.version = factory, version
+        self.rooms: Dict[Tuple[str, ...], Room] = {}
+
+    def get(self, *platforms: Platform) -> Room:
+        key = tuple(platform.label for platform in platforms)
+        if key not in self.rooms:
+            players = [self.factory.make_one(platform) for platform in platforms]
+            self.rooms[key] = assemble_room(players, self.version)
+        room = self.rooms[key]
+        service(room.players, 0)
+        return room
