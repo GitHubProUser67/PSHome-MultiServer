@@ -27,22 +27,47 @@ namespace CastleLibrary.S0ny.XI5
         private const byte headerLength = 8;
         // ticket version (2 bytes), header (4 bytes), ticket length (4 bytes) = 10 bytes
         private const byte headerLengthVer40 = 10;
+        // 4.0 body item header: tag (2 bytes), length (4 bytes) = 6 bytes
+        private const byte bodyHeaderLengthVer40 = 6;
 
-        private static readonly ECDsaSigner ECDsaRPCN;
+        private static readonly ECDsaSigner ECDsaRPCN = CreateRPCNVerifier();
 
-        static XI5Ticket()
+        private const string DefaultRPCNPublicKeyPem = "-----BEGIN PUBLIC KEY-----\r\n" +
+            "ME4wEAYHKoZIzj0CAQYFK4EEACADOgAEsHvA8K3bl2V+nziQOejSucl9wqMdMELn\r\n" +
+            "0Eebk9gcQrCr32xCGRox4x+TNC+PAzvVKcLFf9taCn0=\r\n" +
+            "-----END PUBLIC KEY-----";
+
+        // The RPCN ticket public key can be overridden with a PEM file (a private RPCN signs with its own key) through the
+        // environment variable RPCN_TICKET_PUBLIC_KEY_FILE. Any failure to load it falls back to upstream RPCN's key.
+        private static ECDsaSigner CreateRPCNVerifier()
         {
-            ECDsaRPCN = new ECDsaSigner();
+            string pubKeyFile = Environment.GetEnvironmentVariable("RPCN_TICKET_PUBLIC_KEY_FILE");
+            if (!string.IsNullOrEmpty(pubKeyFile))
+            {
+                try
+                {
+                    ECDsaSigner custom = InitVerifier(File.ReadAllText(pubKeyFile));
+                    LoggerAccessor.LogInfo($"[XI5Ticket] - Custom RPCN ticket public key loaded from {pubKeyFile}");
+                    return custom;
+                }
+                catch (Exception ex)
+                {
+                    LoggerAccessor.LogError($"[XI5Ticket] - Failed to load the RPCN ticket public key from {pubKeyFile}, using the default key: {ex.Message}");
+                }
+            }
 
-            using (PemReader pr = new PemReader(new StringReader("-----BEGIN PUBLIC KEY-----\r\n" +
-                "ME4wEAYHKoZIzj0CAQYFK4EEACADOgAEsHvA8K3bl2V+nziQOejSucl9wqMdMELn\r\n" +
-                "0Eebk9gcQrCr32xCGRox4x+TNC+PAzvVKcLFf9taCn0=\r\n" +
-                "-----END PUBLIC KEY-----")))
-                ECDsaRPCN.Init(false, (ECPublicKeyParameters)pr.ReadObject());
+            return InitVerifier(DefaultRPCNPublicKeyPem);
+        }
+
+        private static ECDsaSigner InitVerifier(string pem)
+        {
+            ECDsaSigner signer = new ECDsaSigner();
+            using (PemReader pr = new PemReader(new StringReader(pem)))
+                signer.Init(false, (ECPublicKeyParameters)pr.ReadObject());
+            return signer;
         }
 
         public TicketVersion TicketVersion { get; private set; }
-        public ushort UnkHeader { get; set; }
         public string SerialId { get; set; }
         public uint IssuerId { get; set; }
 
@@ -59,11 +84,21 @@ namespace CastleLibrary.S0ny.XI5
         public string TitleId { get; set; }
 
         public uint StatusHeader { get; set; }
+        /// <summary>4.0: the age byte (top byte of the status value). 2.0/2.1/3.0: the u16 as stored.</summary>
         public ushort Age { get; set; }
+        /// <summary>4.0: the low 16 bits of the status value. 2.0/2.1/3.0: the u16 as stored.</summary>
         public ushort Status { get; set; }
+        /// <summary>4.0 only: the full status value (age in the top byte, status flags below).</summary>
+        public uint StatusValue { get; set; }
+        /// <summary>The status duration. The 4.0 item is a u64; it is truncated to this uint.</summary>
         public uint StatusDuration { get; set; }
         public uint Dob { get; set; }
+        /// <summary>4.0: the bytes inside the 0x3000 item after the parsed items (empty for tickets RPCN issues).</summary>
         public byte[] ExtraDataVer40 { get; set; }
+        /// <summary>4.0 only: the entitlement list (0x3010) data, not parsed.</summary>
+        public byte[] Entitlements { get; set; }
+        /// <summary>4.0 only: the cookie item (0x3012) data inside the body, null when absent.</summary>
+        public byte[] Cookie { get; set; }
         public uint TicketLength { get; set; }
 
         public string SignatureIdentifier { get; set; }
@@ -122,7 +157,7 @@ namespace CastleLibrary.S0ny.XI5
 
             XI5Ticket ticket = new XI5Ticket()
             {
-                _fullBodyData = ReadFullBody(ticketStream),
+                _fullBodyData = isVer40 ? ReadFullBodyVer40(ticketStream) : ReadFullBody(ticketStream),
             };
 
             // Ver40 tickets has a non-conventional structure which can offset the footer a bit, only read it after having parsed the full ticket.
@@ -163,7 +198,8 @@ namespace CastleLibrary.S0ny.XI5
                 return ReadFromBytes(trimmedTicket);
             }
 
-            ticketStream.Seek(bodyStart + 4, SeekOrigin.Begin); // skip existing dt and size
+            // skip existing dt and size (4.0: tag + u32 length)
+            ticketStream.Seek(bodyStart + (verEnum == PayloadVersionsEnum.V40 ? bodyHeaderLengthVer40 : 4), SeekOrigin.Begin);
 
             switch (verEnum)
             {
@@ -179,6 +215,8 @@ namespace CastleLibrary.S0ny.XI5
                 case PayloadVersionsEnum.V40:
                     ticket.ParseTicketV4_0(ticketStream);
                     ticket._footer = ReadFooter(ticketStream);
+                    if (ticketStream.Position != ticketStream.Length)
+                        throw new FormatException("[XI5Ticket] - Unexpected data after the footer");
                     break;
             }
 
@@ -385,17 +423,35 @@ namespace CastleLibrary.S0ny.XI5
             Status = bodyStream.ReadUShort();
 
             header = ReadTicketSectionHeader(bodyStream);
-            if (header.Item1 != Sectiontype.Age)
-                throw new FormatException($"[XI5Ticket] - Expected section to be {nameof(Sectiontype.Age)}, " +
+            if (header.Item1 != Sectiontype.EntitlementList)
+                throw new FormatException($"[XI5Ticket] - Expected section to be {nameof(Sectiontype.EntitlementList)}, " +
                                               $"was really {header.Item1} ({(int)header.Item1})");
 
             ReadEmptyData(bodyStream);
         }
 
+        // Version 4.0 body: the 0x3000 item has a 6-byte header (tag, u32 length), as the PS Vita system library reads it.
+        // Returns the whole item, header included.
+        private static byte[] ReadFullBodyVer40(Stream stream)
+        {
+            long start = stream.Position;
+            ushort dt = stream.ReadUShort();
+            if (dt != (ushort)Datatype.Body)
+                throw new InvalidDataException($"[XI5Ticket] - Expected datatype: {Datatype.Body} | Actual datatype: {(Datatype)dt}");
+
+            long total = bodyHeaderLengthVer40 + (long)stream.ReadUInt();
+            if (start + total > stream.Length)
+                throw new FormatException($"[XI5Ticket] - Body of {total} bytes does not fit the ticket");
+
+            byte[] data = new byte[total];
+            stream.Seek(start, SeekOrigin.Begin);
+            if (!stream.ReadAll(data, 0, data.Length))
+                throw new EndOfStreamException($"[XI5Ticket] - Failed to read {total} bytes from stream");
+            return data;
+        }
+
         private void ParseTicketV4_0(Stream bodyStream)
         {
-            UnkHeader = bodyStream.ReadUShort();
-
             SerialId = ReadBinaryAsString(bodyStream);
             IssuerId = ReadUInt(bodyStream);
             IssuedDate = ReadTime(bodyStream);
@@ -414,19 +470,68 @@ namespace CastleLibrary.S0ny.XI5
 
             Dob = bodyStream.ReadUInt();
 
+            // End of the 0x3000 item (the footer follows it).
+            long bodyEnd = headerLengthVer40 + _fullBodyData.Length;
+
             StatusHeader = bodyStream.ReadUInt();
 
-            Age = bodyStream.ReadUShort();
-            Status = bodyStream.ReadUShort();
+            // The status is a type-1 item (StatusHeader is its tag and length): age in the top byte, flags below.
+            StatusValue = bodyStream.ReadUInt();
+            Age = (ushort)(StatusValue >> 24);
+            Status = (ushort)(StatusValue & 0xFFFF);
 
-            var headerProps = PeekReadTicketSectionHeaderProperties(bodyStream);
-            if (headerProps.Item1 != Sectiontype.Age)
-                throw new FormatException($"[XI5Ticket] - Expected section to be {nameof(Sectiontype.Age)}, " +
-                                              $"was really {headerProps.Item1} ({(int)headerProps.Item1})");
+            // Optional status duration (type 7, u64).
+            if (PeekUShort(bodyStream) == (ushort)Datatype.Time)
+            {
+                bodyStream.ReadUShort();
+                ushort durationSize = bodyStream.ReadUShort();
+                if (durationSize != 8)
+                    throw new FormatException($"[XI5Ticket] - Unexpected status duration size {durationSize}");
+                StatusDuration = (uint)bodyStream.ReadULong();
+            }
 
-            ExtraDataVer40 = new byte[bodyStream.Length - bodyStream.Position - 0x30];
+            // Entitlement list: u16 tag, u32 length, packed entries (kept unparsed).
+            ushort listTag = bodyStream.ReadUShort();
+            if (listTag != (ushort)Datatype.EntitlementList)
+                throw new FormatException($"[XI5Ticket] - Expected section to be {nameof(Datatype.EntitlementList)}, " +
+                                              $"was really {listTag:X4}");
+            uint listSize = bodyStream.ReadUInt();
+            if (bodyStream.Position + listSize > bodyEnd)
+                throw new FormatException($"[XI5Ticket] - Entitlement list of {listSize} bytes does not fit the body");
+            Entitlements = new byte[listSize];
+            if (!bodyStream.ReadAll(Entitlements, 0, Entitlements.Length))
+                throw new EndOfStreamException($"[XI5Ticket] - Failed to read {listSize} bytes from stream");
 
-            bodyStream.ReadAll(ExtraDataVer40, 0, ExtraDataVer40.Length);
+            // Optional cookie (0x3012, u16 length) after the list, inside the body.
+            if (bodyStream.Position + 4 <= bodyEnd && PeekUShort(bodyStream) == (ushort)Datatype.Cookie)
+            {
+                bodyStream.ReadUShort();
+                ushort cookieSize = bodyStream.ReadUShort();
+                if (bodyStream.Position + cookieSize > bodyEnd)
+                    throw new FormatException($"[XI5Ticket] - Cookie of {cookieSize} bytes does not fit the body");
+                Cookie = new byte[cookieSize];
+                if (!bodyStream.ReadAll(Cookie, 0, Cookie.Length))
+                    throw new EndOfStreamException($"[XI5Ticket] - Failed to read {cookieSize} bytes from stream");
+            }
+
+            // Whatever the parser did not consume inside the 0x3000 item (unknown items).
+            if (bodyStream.Position > bodyEnd)
+                throw new FormatException($"[XI5Ticket] - Body items run {bodyStream.Position - bodyEnd} bytes past the end of the body");
+            ExtraDataVer40 = new byte[bodyEnd - bodyStream.Position];
+            if (!bodyStream.ReadAll(ExtraDataVer40, 0, ExtraDataVer40.Length))
+                throw new EndOfStreamException($"[XI5Ticket] - Failed to read {ExtraDataVer40.Length} bytes from stream");
+
+            // The footer item (0x3002) follows the 0x3000 item and ends the ticket.
+            if (bodyEnd + 4 > bodyStream.Length || PeekUShort(bodyStream) != (ushort)Datatype.Footer)
+                throw new FormatException($"[XI5Ticket] - Expected the footer item ({(ushort)Datatype.Footer:X4}) after the body");
+        }
+
+        private static ushort PeekUShort(Stream stream)
+        {
+            long position = stream.Position;
+            ushort value = stream.ReadUShort();
+            stream.Seek(position, SeekOrigin.Begin);
+            return value;
         }
 
         private static byte[] ReadFullField(Stream stream, Datatype expected)
@@ -643,7 +748,6 @@ namespace CastleLibrary.S0ny.XI5
             var sb = new StringBuilder();
 
             sb.AppendLine($"TicketVersion: {TicketVersion}");
-            sb.AppendLine($"UnkHeader: {UnkHeader}");
             sb.AppendLine($"SerialId: {SerialId}");
             sb.AppendLine($"IssuerId: {IssuerId}");
             sb.AppendLine($"IssuedDate: {IssuedDate}");
@@ -657,8 +761,10 @@ namespace CastleLibrary.S0ny.XI5
             sb.AppendLine($"StatusHeader: {StatusHeader}");
             sb.AppendLine($"Age: {Age}");
             sb.AppendLine($"Status: {Status}");
+            sb.AppendLine($"StatusValue: {StatusValue}");
             sb.AppendLine($"StatusDuration: {StatusDuration}");
             sb.AppendLine($"Dob: {Dob}");
+            sb.AppendLine($"Cookie: {(Cookie != null ? BitConverter.ToString(Cookie).Replace("-", string.Empty) : "null")}");
             sb.AppendLine($"ExtraDataVer40: {(ExtraDataVer40 != null ? BitConverter.ToString(ExtraDataVer40).Replace("-", string.Empty) : "null")}");
             sb.AppendLine($"TicketLength: {TicketLength}");
             sb.AppendLine($"SignatureIdentifier: {SignatureIdentifier}");
@@ -683,15 +789,18 @@ namespace CastleLibrary.S0ny.XI5
             Time = 7,
             Binary = 8,
             Body = 0x3000,
-            Footer = 0x3002
+            Footer = 0x3002,
+            EntitlementList = 0x3010,
+            Cookie = 0x3012
         }
 
         private enum Sectiontype : byte
         {
             Body = 0,
             Footer = 2,
-            Age = 16,
+            EntitlementList = 16,
             DateOfBirth = 17,
+            Cookie = 18,
         }
     }
 }
