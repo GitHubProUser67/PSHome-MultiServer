@@ -254,9 +254,14 @@ namespace CastleLibrary.S0ny.XI5
             }
             else if (isVer40) // TODO, figuring out the 4.0 hash algorithm.
             {
-                // unhandled!!!
-
+#if DISABLE_PSN_XI5_VERIFICATION
+                // PSN verification is disabled, as for the other versions: accept on the timestamp and service id.
                 ticket.Valid = isValidTimestamp && isValidServiceId;
+#else
+                // The PSN 4.0 signature scheme is unknown, so a 4.0 ticket not signed by RPCN cannot be verified: refuse it.
+                LoggerAccessor.LogWarn($"[XI5Ticket] - Refusing a 4.0 ticket signed by {ticket.SignatureIdentifier}: only RPCN 4.0 signatures can be verified.");
+                ticket.Valid = false;
+#endif
             }
             else
             {
