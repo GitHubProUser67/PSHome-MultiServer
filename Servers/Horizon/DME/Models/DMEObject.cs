@@ -486,6 +486,7 @@ namespace Horizon.DME.Models
 
             foreach (byte[] prefix in _unhandledPrefixes)
             {
+                // TODO: convert to the ReadOnlySpan<byte> EqualsTo overload once MultiServerLibrary has one.
                 if (single.Payload.Length >= prefix.Length && single.Payload.AsSpan(0, prefix.Length).SequenceEqual(prefix))
                 {
 #if DEBUG
