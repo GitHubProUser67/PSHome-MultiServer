@@ -30,41 +30,17 @@ namespace CastleLibrary.S0ny.XI5
         // 4.0 body item header: tag (2 bytes), length (4 bytes) = 6 bytes
         private const byte bodyHeaderLengthVer40 = 6;
 
-        private static readonly ECDsaSigner ECDsaRPCN = CreateRPCNVerifier();
+        private static readonly ECDsaSigner ECDsaRPCN;
 
-        private const string DefaultRPCNPublicKeyPem = "-----BEGIN PUBLIC KEY-----\r\n" +
-            "ME4wEAYHKoZIzj0CAQYFK4EEACADOgAEsHvA8K3bl2V+nziQOejSucl9wqMdMELn\r\n" +
-            "0Eebk9gcQrCr32xCGRox4x+TNC+PAzvVKcLFf9taCn0=\r\n" +
-            "-----END PUBLIC KEY-----";
-
-        // The RPCN ticket public key can be overridden with a PEM file (a private RPCN signs with its own key) through the
-        // environment variable RPCN_TICKET_PUBLIC_KEY_FILE. Any failure to load it falls back to upstream RPCN's key.
-        private static ECDsaSigner CreateRPCNVerifier()
+        static XI5Ticket()
         {
-            string pubKeyFile = Environment.GetEnvironmentVariable("RPCN_TICKET_PUBLIC_KEY_FILE");
-            if (!string.IsNullOrEmpty(pubKeyFile))
-            {
-                try
-                {
-                    ECDsaSigner custom = InitVerifier(File.ReadAllText(pubKeyFile));
-                    LoggerAccessor.LogInfo($"[XI5Ticket] - Custom RPCN ticket public key loaded from {pubKeyFile}");
-                    return custom;
-                }
-                catch (Exception ex)
-                {
-                    LoggerAccessor.LogError($"[XI5Ticket] - Failed to load the RPCN ticket public key from {pubKeyFile}, using the default key: {ex.Message}");
-                }
-            }
+            ECDsaRPCN = new ECDsaSigner();
 
-            return InitVerifier(DefaultRPCNPublicKeyPem);
-        }
-
-        private static ECDsaSigner InitVerifier(string pem)
-        {
-            ECDsaSigner signer = new ECDsaSigner();
-            using (PemReader pr = new PemReader(new StringReader(pem)))
-                signer.Init(false, (ECPublicKeyParameters)pr.ReadObject());
-            return signer;
+            using (PemReader pr = new PemReader(new StringReader("-----BEGIN PUBLIC KEY-----\r\n" +
+                "ME4wEAYHKoZIzj0CAQYFK4EEACADOgAEsHvA8K3bl2V+nziQOejSucl9wqMdMELn\r\n" +
+                "0Eebk9gcQrCr32xCGRox4x+TNC+PAzvVKcLFf9taCn0=\r\n" +
+                "-----END PUBLIC KEY-----")))
+                ECDsaRPCN.Init(false, (ECPublicKeyParameters)pr.ReadObject());
         }
 
         public TicketVersion TicketVersion { get; private set; }
