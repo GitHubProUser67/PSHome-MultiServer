@@ -117,6 +117,8 @@ class DmeClient:
     udp: Optional[socket.socket] = None
     udp_server: Optional[tuple] = None
     peer_exchange: bool = True
+    client_info_prefix: bytes = b""  # what the game's ClientInfo message starts with, before the name
+    client_info_length: int = CLIENT_INFO_LENGTH  # its size: a received message of this size is a ClientInfo
     peers: Dict[int, str] = field(default_factory=dict)
     completed: bool = False
     _announce: bool = False  # the peer set grew and the ClientInfo has not been sent to it yet
@@ -262,7 +264,7 @@ class DmeClient:
         elif frame.id == rt.CLIENT_APP_SINGLE and len(frame.payload) >= 2:
             sender = struct.unpack_from("<h", frame.payload, 0)[0]
             is_new = self._add_peer(sender, "message")
-            if is_new and len(frame.payload) - 2 == CLIENT_INFO_LENGTH:
+            if is_new and len(frame.payload) - 2 == self.client_info_length:
                 self._announce = True  # the immediate answer to a first ClientInfo (ASSUMED, see the class)
 
     def _add_peer(self, index: int, source: str) -> bool:
@@ -276,10 +278,10 @@ class DmeClient:
         return True
 
     def client_info(self) -> bytes:
-        """This player's ClientInfo message body (CLIENT_INFO_LENGTH bytes). Only the length is known from the game;
-        the name at the start is ASSUMED and the rest is zero."""
+        """This player's ClientInfo message body (`client_info_length` bytes). Only the length is known from the game;
+        the prefix and the name after it are ASSUMED and the rest is zero."""
         name = self.name.encode("ascii", "replace")[:CLIENT_INFO_NAME_LENGTH]
-        return name.ljust(CLIENT_INFO_LENGTH, b"\x00")
+        return (self.client_info_prefix + name).ljust(self.client_info_length, b"\x00")
 
     def notices(self, frame_id: int) -> List[PeerNotice]:
         """The peer notices received so far for `frame_id` (rt.SERVER_CONNECT_NOTIFY or rt.SERVER_DISCONNECT_NOTIFY)."""
@@ -295,6 +297,10 @@ class DmeClient:
         ]
 
     # ----- send, leave, drop
+
+    def send_app_broadcast(self, payload: bytes) -> None:
+        """An application message to every other player in the game (APP_BROADCAST: the payload only)."""
+        self.connection.send(rt.CLIENT_APP_BROADCAST, payload)
 
     def send_app_list(self, targets: List[int], payload: bytes) -> None:
         """An application message to the players at DME indexes `targets` (APP_LIST: u8 mask length, bit mask with bit

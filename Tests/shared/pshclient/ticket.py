@@ -53,15 +53,7 @@ def _der_signature(r: int, s: int) -> bytes:
     return b"\x30" + bytes([len(body)]) + body
 
 
-def _body(
-    online_id: str,
-    title_id: str,
-    issued_ms: int,
-    expires_ms: int,
-    user_id: int,
-    version: str,
-    cookie: Optional[bytes],
-) -> bytes:
+def _body(online_id: str, service_id: str, issued_ms: int, expires_ms: int, user_id: int, version: str) -> bytes:
     is_v4 = version == "4.0"
     parts = [
         _field(_BINARY, bytes(range(0x10, 0x30))),
@@ -72,7 +64,7 @@ def _body(
         _field(_STRING, _padded(online_id, 0x20)),
         _field(_BINARY, _padded("gb", 4)),
         _field(_STRING, _padded("a1", 4)),
-        _field(_BINARY, _padded(f"UP9000-{title_id}_00", 0x18)),
+        _field(_BINARY, _padded(service_id, 0x18)),
     ]
     if is_v4:
         parts += [
@@ -94,11 +86,11 @@ def build_ticket(
     expires_ms: Optional[int] = None,
     version: str = "4.0",
     user_id: int = 0x1234567890,
-    cookie: Optional[bytes] = None,
+    service_id: Optional[str] = None,
 ) -> bytes:
-    """A ticket for `online_id` on the title with nine-character `title_id`. By default it was issued an hour ago and
-    expires in an hour; pass `issued_ms` / `expires_ms` (ms since 1970) for other validity windows. `cookie` (4.0 only)
-    adds a cookie item after the entitlement list."""
+    """A ticket for `online_id` on the title with nine-character `title_id` (its service id is `UP9000-<title id>_00`
+    unless `service_id` names another, such as a European title's `EP9000-...`). By default it was issued an hour ago
+    and expires in an hour; pass `issued_ms` / `expires_ms` (ms since 1970) for other validity windows."""
     if version not in VERSIONS:
         raise ValueError(f"ticket version {version!r}, expected one of {VERSIONS}")
     if cookie is not None and version != "4.0":
@@ -117,8 +109,9 @@ def build_ticket(
         # is not valid DER.
         signature = signature[8:40]
     footer = _field(_BINARY, b"SCEA") + _field(_BINARY, signature)
-    body = _body(online_id, title_id, issued_ms, expires_ms, user_id, version, cookie)
-    footer_item = _field(_FOOTER, footer)
+    rest = _field(
+        _BODY, _body(online_id, service_id or f"UP9000-{title_id}_00", issued_ms, expires_ms, user_id, version)
+    ) + _field(_FOOTER, footer)
     if version == "4.0":
         rest = _long_field(_BODY, body) + footer_item
         return struct.pack(">HHHI", 0x4000, 0, 0, len(rest)) + rest
