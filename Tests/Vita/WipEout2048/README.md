@@ -59,10 +59,14 @@ timing is compressed; the message is the one the game sends.
 
 ## Tickets
 
-The client sends unsigned NP tickets of version 4.0 (the PS Vita layout; 2.1 is selectable). Upstream does not verify 4.0
-signatures (`XI5Ticket.cs`: "TODO, figuring out the 4.0 hash algorithm") and compiles out the 2.x PSN verification
-(`DISABLE_PSN_XI5_VERIFICATION` in `BackendServices/CastleLibrary/CastleLibrary.csproj`); timestamps and the service id
-are checked. These tickets are for tests only.
+The client sends unsigned NP tickets of version 4.0 (2.1 is selectable). The 4.0 layout is the one the PS Vita system
+library's ticket parser reads: a root item with a `u32` size, a body item (0x3000) with a `u32` size, a type-1 status item
+with the age in its top byte, a date of birth (0x3011), an entitlement list (0x3010, `u32` size), an optional cookie
+(0x3012) and the footer (0x3002); `build_ticket(..., cookie=b"...")` adds the cookie. Version 4.0 signatures made by RPCN
+are verified (`XI5Ticket.cs`, SHA-224 over the body item, secp224k1). The synthetic tickets here are not signed: upstream compiles out the PSN verification
+(`DISABLE_PSN_XI5_VERIFICATION` in `BackendServices/CastleLibrary/CastleLibrary.csproj`) and does not verify 4.0 signatures
+that are not from RPCN; timestamps and the service id are checked. These tickets are for tests only. `test_tickets.py`
+checks the builder against reference bytes of the layout; it needs no server.
 
 ## Running
 
