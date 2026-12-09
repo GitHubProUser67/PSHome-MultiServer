@@ -8,9 +8,9 @@ be able to read a test file top to bottom and know what is being checked and why
 | Layer | Where | Contains | Does not contain |
 |---|---|---|---|
 | Protocol library | `shared/pshclient/` | message encoders/decoders, typed replies, clients with named methods | assertions, title values, printing |
-| Title values | `Vita/<Title>/<title>_constants.py` | the values passed into `pshclient`, the title's account rule | test logic |
-| Fixtures | `conftest.py` | server (external or started), tickets, logged-in clients, a factory of independent players, a ready game room | assertions |
-| Tests | `Vita/<Title>/test_<area>.py` | one rule per test, plain `assert` | sockets, byte offsets, retries |
+| Title values | `<Platform>/<Title>/<title>_constants.py` | the values passed into `pshclient`, the title's account rule and `PLATFORM` | test logic |
+| Fixtures | `conftest.py`, `pshclient/fixtures.py` | server (external or started), tickets, logged-in clients, a factory of independent players, a ready game room | assertions |
+| Tests | `<Platform>/<Title>/test_<area>.py` | one rule per test, plain `assert` | sockets, byte offsets, retries |
 
 ## Rules
 
@@ -28,7 +28,7 @@ be able to read a test file top to bottom and know what is being checked and why
   message name, length). Shown with `pytest --log-cli-level=DEBUG`.
 - **Setup lives in fixtures.** A test that needs a logged-in client takes a fixture; it does not log in itself, unless
   login is what it tests.
-- **Title values come from `<title>_constants.py`** and are passed into `pshclient` as arguments.
+- **Title values come from `<title>_constants.py`** and are passed into `pshclient` as arguments (a `Platform` for everything a client does differently); a test that mixes titles takes each one's values from its own constants module.
 - **Portable.** `pathlib` for paths, no shell, no `/proc`, no signals; bind and connect on `127.0.0.1`; works on Linux and
   Windows.
 - **Standard library at run time.** pytest and ruff are the only dependencies (`.[test]`); anything else needs a reason in

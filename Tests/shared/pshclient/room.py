@@ -24,6 +24,7 @@ from .lobby import (
     LobbyClient,
 )
 from .login import LoggedIn
+from .platform import Platform
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,7 @@ class Player:
     online_id: str
     logged_in: LoggedIn
     lobby: LobbyClient
+    platform: Platform
     game: Optional[GameParameters] = None
     world_id: Optional[int] = None  # the lobby's game world id
     joined: Optional[JoinGameReply] = None
@@ -56,10 +58,16 @@ class Player:
 
     # ----- lobby
 
-    def enter_lobby(self, filters: Sequence[tuple]) -> int:
-        """What the game does after the login: player info, account stats, NP id, server time, locations, then the
-        channel list and JoinChannel on the first channel, the lobby filter and the game list filters (`filters`:
-        tuples of field, mask, operator, baseline). Returns the world id of the channel joined."""
+    def enter_lobby(self) -> int:
+        """What the game does after the login, in the platform's order. Returns the world id of the channel joined (0
+        when the client does not list the channels)."""
+        if self.platform.channel_list:
+            return self._enter_lobby_with_channel_list()
+        return self._enter_lobby_least_populated()
+
+    def _enter_lobby_with_channel_list(self) -> int:
+        """Player info, account stats, NP id, server time, locations, then the channel list and JoinChannel on the first
+        channel, the lobby filter and the game list filters."""
         mls = self.logged_in.mls
         _require(mls.get_player_info(self.logged_in.account.account_id).status, "PlayerInfo")
         _require(mls.update_account_stats().status, "AccountUpdateStats")
@@ -71,9 +79,30 @@ class Player:
             raise LoginFailedError("the lobby lists no channel")
         _require(self.lobby.join_channel(channels[0].world_id).status, "JoinChannel")
         _require(self.lobby.set_lobby_world_filter().status, "SetLobbyWorldFilter")
-        for game_filter in filters:
-            _require(self.lobby.set_game_list_filter(*game_filter).status, "SetGameListFilter")
+        self._set_game_list_filters()
         return channels[0].world_id
+
+    def _enter_lobby_least_populated(self) -> int:
+        """Player info, an empty buddy list, NP id, an empty ignore list, server time, locations, then
+        JoinLeastPopulatedChannel and the account stats. The game list filter is set here too (the game sets it just
+        before it lists games; ASSUMED to be equivalent)."""
+        mls = self.logged_in.mls
+        _require(mls.get_player_info(self.logged_in.account.account_id).status, "PlayerInfo")
+        _require(self.lobby.set_buddy_list().status, "BuddySetList")
+        _require(mls.post_np_id(self.online_id).status, "NpIdPost")
+        _require(self.lobby.set_ignore_list().status, "IgnoreSetList")
+        _require(mls.get_server_time().status, "GetServerTime")
+        mls.get_locations()
+        status = self.lobby.join_least_populated_channel().status
+        if status not in (medius.Status.SUCCESS, medius.Status.ALREADY_IN_LEAST_POPULATED_CHANNEL):
+            raise LoginFailedError(f"JoinLeastPopulatedChannel answered status {status}")
+        _require(mls.update_account_stats().status, "AccountUpdateStats")
+        self._set_game_list_filters()
+        return 0
+
+    def _set_game_list_filters(self) -> None:
+        for game_filter in self.platform.game_list_filters:
+            _require(self.lobby.set_game_list_filter(*game_filter).status, "SetGameListFilter")
 
     def create_game(self, game: GameParameters) -> int:
         """CreateGame, repeated every CREATE_GAME_RETRY seconds while the server answers 'timed out' (its DME is still
@@ -96,7 +125,7 @@ class Player:
         end = time.monotonic() + deadline
         while True:
             self.post_world_report(1)
-            if any(row.name == name for row in self.lobby.list_games()):
+            if any(row.name == name for row in self.lobby.list_games(self.platform.game_list_page_size)):
                 return
             if time.monotonic() > end:
                 raise ReplyTimeoutError(
@@ -109,19 +138,20 @@ class Player:
         seconds): the server lists a game only after its host's first WorldReport."""
         end = time.monotonic() + deadline
         while True:
-            for row in self.lobby.list_games():
+            for row in self.lobby.list_games(self.platform.game_list_page_size):
                 if row.status == medius.Status.SUCCESS and row.name == name:
                     return row
             if time.monotonic() > end:
                 raise ReplyTimeoutError(f"{self.name}: game {name!r} not listed within {deadline:.0f} s")
             time.sleep(0.25)  # the named, bounded poll for the host's WorldReport
 
-    def join_game(self, world_id: int, host_type: int, game: Optional[GameParameters] = None) -> JoinGameReply:
-        """GameInfo for the world (the game's record keeps its player count), then JoinGame."""
+    def join_game(self, world_id: int, game: Optional[GameParameters] = None) -> JoinGameReply:
+        """GameInfo for the world (the game's record keeps its player count), then JoinGame with the platform's host
+        type."""
         info: GameInfoReply = self.lobby.game_info(world_id)
         _require(info.status, "GameInfo")
         self.record_players = info.players
-        reply = self.lobby.join_game(world_id, host_type)
+        reply = self.lobby.join_game(world_id, self.platform.game.host_type)
         _require(reply.status, "JoinGame")
         self.world_id, self.joined, self.game = world_id, reply, game or self.game
         self._last_player_report = time.monotonic()
@@ -133,19 +163,26 @@ class Player:
 
     # ----- DME
 
-    def connect_dme(self, version: int, start_option: int, recv_flags: int) -> int:
-        """Connect to the DME the JoinGame reply names. Returns this player's DME index."""
+    def connect_dme(self, version: int) -> int:
+        """Connect to the DME the JoinGame reply names, with the platform's start option and receive flags. Returns
+        this player's DME index."""
         info = self.joined.connection
         address = info.addresses[0]
-        self.dme = DmeClient(address.ip, address.port, f"dme-{self.online_id}")
+        self.dme = DmeClient(
+            address.ip,
+            address.port,
+            f"dme-{self.online_id}",
+            client_info_prefix=self.platform.client_info_prefix,
+            client_info_length=self.platform.client_info_length,
+        )
         return self.dme.connect(
             version,
             info.world_id & 0xFFFF,
             self.lobby.app_id,
             info.session_key,
             info.access_key,
-            start_option,
-            recv_flags,
+            self.platform.dme_start_option,
+            self.platform.dme_recv_flags,
         )
 
     # ----- running

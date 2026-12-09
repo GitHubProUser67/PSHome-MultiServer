@@ -448,8 +448,63 @@ namespace Horizon.DME.Models
 
         #region Send Queue
 
+        // Application messages that the clients of one platform of a title have no handler for, so the server does not relay them to those
+        // clients. Per application id: the platform tag in the Medius account name that clients of that platform log in with, and the leading
+        // payload bytes (class, id) of each message they lack.
+        // WipEout 2048 (PS Vita) and WipEout HD Fury 2.51 (PS3) share app id 23360 for cross-play, and name their platform in the account
+        // name ("<online id>+Vita", "<online id>+PS3"). 2048 broadcasts its "Netify" message (class 2, id 0x45) about once a second while in a
+        // game. The id is one past the last message HD registers; HD's DME library answers an unknown id with an error (shown as
+        // NetError 2500) and leaves the game.
+        private static readonly Dictionary<int, (string AccountNameSuffix, byte[][] Prefixes)[]> UnhandledAppMessages = new()
+        {
+            { 23360, new[] { ("+PS3", new[] { new byte[] { 0x02, 0x45 } }) } }
+        };
+
+        private byte[][]? _unhandledPrefixes; // resolved on the first application message: an empty array when nothing is dropped
+#if DEBUG
+        private int _droppedAppMessages;
+#endif
+
+        private bool IsUnhandledAppMessage(BaseScertMessage message)
+        {
+            if (message is not RT_MSG_CLIENT_APP_SINGLE single || single.Payload == null)
+                return false;
+
+            if (_unhandledPrefixes == null)
+            {
+                if (!UnhandledAppMessages.TryGetValue(ApplicationId, out var platforms))
+                    _unhandledPrefixes = Array.Empty<byte[]>();
+                else
+                {
+                    string? accountName = mumClient?.AccountName;
+                    if (accountName == null)
+                        return false; // not logged in yet: decide on a later message
+                    _unhandledPrefixes = platforms.Where(x => accountName.Contains(x.AccountNameSuffix, StringComparison.Ordinal))
+                        .SelectMany(x => x.Prefixes).ToArray();
+                }
+            }
+
+            foreach (byte[] prefix in _unhandledPrefixes)
+            {
+                // TODO: convert to the ReadOnlySpan<byte> EqualsTo overload once MultiServerLibrary has one.
+                if (single.Payload.Length >= prefix.Length && single.Payload.AsSpan(0, prefix.Length).SequenceEqual(prefix))
+                {
+#if DEBUG
+                    if (_droppedAppMessages++ == 0)
+                        LoggerAccessor.LogInfo($"[DMEObject] - Not relaying application message {BitConverter.ToString(prefix)} to {mumClient?.AccountName} (DME id {DmeId}), which has no handler for it");
+#endif
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         public void EnqueueTcp(BaseScertMessage message)
         {
+            if (IsUnhandledAppMessage(message))
+                return;
+
             TcpSendMessageQueue.Enqueue(message);
         }
 
@@ -466,6 +521,9 @@ namespace Horizon.DME.Models
 
         public void EnqueueUdp(BaseScertMessage message)
         {
+            if (IsUnhandledAppMessage(message))
+                return;
+
             Udp?.Send(message);
         }
 
