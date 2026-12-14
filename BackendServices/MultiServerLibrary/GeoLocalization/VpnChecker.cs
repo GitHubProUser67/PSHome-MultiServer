@@ -10,11 +10,13 @@ namespace MultiServerLibrary.GeoLocalization
     {
         private readonly string ipQualityScoreKey;
         private readonly string vpnDetectionKey;
+        private readonly string ip2LocationKey;
 
-        public VpnChecker(string ipqsApiKey, string vpnDetectionApiKey = null)
+        public VpnChecker(string ipqsApiKey, string vpnDetectionApiKey = null, string ip2LocationApiKey = null)
         {
             ipQualityScoreKey = ipqsApiKey;
             vpnDetectionKey = vpnDetectionApiKey;
+            ip2LocationKey = ip2LocationApiKey;
         }
 
         public bool IsVpnOrProxy(string ip)
@@ -47,6 +49,29 @@ namespace MultiServerLibrary.GeoLocalization
                         if (vpnd || torNode || proxy3)
                         {
                             CustomLogger.LoggerAccessor.LogError($"[VpnChecker] - VPNDetection flagged {ip} (VPN={vpnd}, Proxy={proxy3}, Tor={torNode})");
+                            return true;
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(ip2LocationKey))
+                    {
+                        using JsonDocument ip2lJson = JsonDocument.Parse(HTTPProcessor.RequestURLGET($"https://api.ip2location.io/?key={Uri.EscapeDataString(ip2LocationKey)}&ip={ip}") ?? fallbackHttpData);
+
+                        // is_proxy is in every plan's answer; the proxy block (VPN, Tor, proxy type) only in the Security plan.
+                        bool proxy4 = IsFlagged(ip2lJson, "is_proxy");
+                        bool vpn2 = false, tor2 = false;
+                        string proxyType = null;
+                        if (ip2lJson.RootElement.TryGetProperty("proxy", out JsonElement proxyInfo) && proxyInfo.ValueKind == JsonValueKind.Object)
+                        {
+                            vpn2 = proxyInfo.TryGetProperty("is_vpn", out JsonElement vpnElement) && vpnElement.ValueKind == JsonValueKind.True;
+                            tor2 = proxyInfo.TryGetProperty("is_tor", out JsonElement torElement) && torElement.ValueKind == JsonValueKind.True;
+                            if (proxyInfo.TryGetProperty("proxy_type", out JsonElement proxyTypeElement) && proxyTypeElement.ValueKind == JsonValueKind.String)
+                                proxyType = proxyTypeElement.GetString();
+                        }
+
+                        if (proxy4 || vpn2 || tor2)
+                        {
+                            CustomLogger.LoggerAccessor.LogError($"[VpnChecker] - IP2Location.io flagged {ip} (Proxy={proxy4}, VPN={vpn2}, Tor={tor2}, Type={proxyType ?? "-"})");
                             return true;
                         }
                     }
